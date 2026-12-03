@@ -1,6 +1,9 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#ifdef ENABLE_MQTT_BRIDGE
+#include "MqttBridge.h"
+#endif
 
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
@@ -290,6 +293,9 @@ void setup() {
 #endif
 
   board.onBootComplete();
+#ifdef ENABLE_MQTT_BRIDGE
+  mqtt_bridge.begin();
+#endif
 }
 
 void loop() {
@@ -301,6 +307,9 @@ void loop() {
 #endif
   rtc_clock.tick();
   board.loop();
+#ifdef ENABLE_MQTT_BRIDGE
+  mqtt_bridge.loop();
+#endif
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif

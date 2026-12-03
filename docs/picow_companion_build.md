@@ -221,3 +221,106 @@ pio run -e PicoW_companion_radio_usb_wifi \
 # UF2s: .pio/build/<env>/firmware.uf2
 # Flash: hold BOOTSEL, plug in, drop the .uf2 on the RPI-RP2 drive
 ```
+
+## 12. Special WiFi-to-MQTT build
+
+`PicoW_companion_radio_mqtt` extends the USB + WiFi build, without BLE.
+It publishes to `192.168.1.226:1883` without authentication or TLS.
+To change the broker, edit `MQTT_HOST` and `MQTT_PORT` in that environment.
+
+```bash
+export WIFI_SSID='your-network-name'
+export WIFI_PWD='your-network-password'
+pio run -e PicoW_companion_radio_mqtt
+```
+
+Flash `.pio/build/PicoW_companion_radio_mqtt/firmware.uf2`. Configure channels
+and contacts using the companion app over USB or WiFi as usual.
+
+The gateway publishes received, decrypted channel text and private messages
+addressed to this Pico, even when no app is connected. It cannot decrypt
+private messages between other nodes or channels whose keys it does not have.
+It does not publish its own outgoing messages, adverts, or arbitrary radio
+packets. Normal companion delivery and the repeater setting are unchanged.
+
+Send valid JSON, including the comma between fields:
+
+```json
+{"topic":"lights/livingroom","value":1}
+```
+
+| Received on | MQTT topic | MQTT payload |
+|---|---|---|
+| Public | `Public/lights/livingroom` | `1` |
+| #test | `test/lights/livingroom` | `1` |
+| Private message from Alice | `Alice/lights/livingroom` | `1` |
+
+Leading `#` is removed from channel names because MQTT publish topics cannot
+contain wildcards. Slashes, wildcards, and ASCII control characters in source
+names become underscores so each source occupies a single MQTT topic level.
+Sender names are not unique or authenticated identifiers for channel traffic.
+
+`value` is serialized as JSON: numbers, booleans, null, arrays, and objects retain
+their JSON types; string values include JSON quotes. The MeshCore channel
+`sender: ` prefix is removed before parsing, but is preserved for raw messages.
+JSON must have a nonempty string `topic` and a `value` field. Subtopics may
+contain `/`, but cannot start with `/` or contain `#`, `+`, or ASCII control
+characters. Messages without valid routing JSON are published unchanged under
+`Public/raw`, `test/raw`, or `Alice/raw`.
+
+Publishes are non-retained, QoS 0. An eight-message RAM queue holds messages
+while disconnected. The newest message is dropped with a USB serial diagnostic
+when full; the queue is lost on reboot. MQTT topics are limited to 191 bytes
+and payloads to 255 bytes; oversized messages are dropped with a diagnostic.
+The bridge retries connections every 10 seconds, services one queued message
+per loop, and bounds TCP connection/write and MQTT handshake waits to one
+second each. Failed local publishes remain queued, but QoS 0 does not guarantee
+broker receipt and reconnects may lose or duplicate messages.
+
+**Automation safety:** anyone able to send on Public or a configured channel
+can cause MQTT publishes under that channel prefix. Private senders use their
+display name as the prefix, so names can collide with each other or channel
+names. Do not use topic names or public-channel messages as authorization.
+Use this unauthenticated broker only on a trusted network, and avoid safety-
+critical actions or exposing these topics to untrusted users.
+
+Routing and queue tests:
+
+```bash
+pio test -e native_mqtt
+```
+
+### Raw message history
+
+Individual raw messages still publish non-retained to `<source>/raw`.
+The Pico also keeps the latest **100 raw messages per source** in RAM and
+publishes an updated, **retained** JSON array to `<source>/raw/history`:
+
+```text
+Public/raw/history  -> ["Alice: hello", "Bob: good evening"]
+test/raw/history    -> ["Alice: test message"]
+Alice/raw/history   -> ["private message text"]
+```
+
+Arrays run from oldest to newest. Once a source reaches 100 messages, the next
+message replaces its oldest entry. Valid `topic`/`value` commands do not enter
+raw history. Raw messages enter history even if the eight-message individual
+publish queue is full; the latest snapshot publishes after that queue drains.
+
+The Pico W has limited RAM, so history is reserved for **four source topics**.
+Hearing a fifth source replaces the least recently used source history and
+logs the eviction. Its old retained snapshot remains on the broker; hearing
+that source again starts a new in-memory list. Source-name normalization and
+collisions are the same as for individual messages.
+
+All in-memory histories reset on reboot. Retained snapshots can remain on the
+broker across Pico reboots, so a snapshot is not proof the device is online.
+Snapshots for in-memory histories are republished after MQTT reconnects.
+Broker retention across broker restarts depends on the broker's persistence
+configuration. History publishing is still QoS 0 and may be retried after an
+interrupted write.
+
+History reserves approximately 101 KiB of RAM. JSON arrays are streamed without
+allocating another full-size copy; sending a large snapshot can delay radio-loop
+servicing. Retained histories include private-message contents: restrict access
+to your broker accordingly.

@@ -1,4 +1,7 @@
 #include "MyMesh.h"
+#ifdef ENABLE_MQTT_BRIDGE
+#include "MqttBridge.h"
+#endif
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -439,6 +442,9 @@ ContactInfo*  MyMesh::processAck(const uint8_t *data) {
 
 void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packet *pkt,
                           uint32_t sender_timestamp, const uint8_t *extra, int extra_len, const char *text) {
+#ifdef ENABLE_MQTT_BRIDGE
+  mqtt_bridge.enqueue(from.name, text, false);
+#endif
   int i = 0;
   if (app_target_ver >= 3) {
     out_frame[i++] = RESP_CODE_CONTACT_MSG_RECV_V3;
@@ -568,6 +574,14 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
   }
 
   uint8_t channel_idx = findChannelIdx(channel);
+#ifdef ENABLE_MQTT_BRIDGE
+  ChannelDetails mqtt_channel;
+  if (getChannel(channel_idx, mqtt_channel)) {
+    mqtt_bridge.enqueue(mqtt_channel.name, text, true);
+  } else {
+    Serial.println("MQTT: cannot resolve received channel, dropping MQTT copy");
+  }
+#endif
   out_frame[i++] = channel_idx;
   uint8_t path_len = out_frame[i++] = pkt->isRouteFlood() ? pkt->path_len : 0xFF;
 
